@@ -41,6 +41,13 @@
   #supportInfo.on { background:#e9f9ef; border:1px solid var(--main); }
   #supportInfo.off { background:#fff; border:1px solid var(--line); }
   #supportInfo b { font-size:16px; }
+  /* 料金の目安（2026-11-28） */
+  .yen { font-size:13px; color:var(--text); white-space:nowrap; }
+  .menu .right { text-align:right; line-height:1.4; }
+  #priceBox { margin-top:10px; padding-top:10px; border-top:1px dashed var(--line); }
+  #priceBox .yenBig { font-size:18px; font-weight:bold; }
+  #priceBox ul { margin:6px 0 0; padding-left:1.2em; font-size:12px; color:var(--sub); line-height:1.6; }
+  .kari { display:inline-block; font-size:12px; color:#b26a00; border:1px solid #e0a800; border-radius:4px; padding:0 4px; margin-left:4px; }
 </style>
 </head>
 <body>
@@ -54,7 +61,7 @@
     <div id="supportInfo" class="hidden"></div>
     <h2>1. メニュー</h2>
     <div id="menus"></div>
-    <p class="note">大先生の施術はLINEのトークでご相談ください。</p>
+    <p class="note" id="daiNote">大先生の施術はLINEのトークでご相談ください。</p>
 
     <div id="dateBox" class="hidden">
       <h2>2. 日付</h2>
@@ -94,8 +101,9 @@
   <!-- 完了 -->
   <section id="done" class="hidden">
     <div class="card">
-      <h2>ご予約を受け付けました</h2>
+      <h2 id="doneTitle">ご予約を受け付けました</h2>
       <p id="doneText"></p>
+      <p id="doneKari" class="hidden" style="font-weight:bold; color:#b26a00;">院から LINE でご連絡します（まだ確定ではありません）</p>
       <p id="talkErr" class="err"></p>
       <p class="note">キャンセルは開始30分前までこの画面から、それ以降はLINEのトークでご連絡ください。</p>
     </div>
@@ -132,6 +140,28 @@ const show = (id, on=true) => $(id).classList.toggle('hidden', !on);
 const curMenu = () => S.menus.find(x => x.id === S.menu) || {};
 const dur = m => m.display || ('約' + m.minutes + '分'); // 画面に出す時間
 const mdLabel = key => { const [, m, d] = key.split('-').map(Number); return m + '/' + d; };
+const yen = n => '¥' + Number(n).toLocaleString('ja-JP');
+
+// 料金の目安（金額はサーバーの MENUS から。画面に直書きしない。2026-11-28 指示書_料金表示）
+//   日報に番号がある人：選んだ日がサポート期限内ならサポート価格、過ぎていれば通常料金
+//   番号がわからない人：通常料金＋「サポート期間中の方は ¥◯◯」
+function priceOf(m, dateKey) {
+  const p = m.price, sp = m.supportPrice;
+  if (p == null && sp == null) return null;
+  if (!S.support.inNippo) {
+    const yenNow = p != null ? p : sp;
+    return { yen: yenNow, alt: (p != null && sp != null && sp !== p) ? sp : null };
+  }
+  const u = S.support.until;
+  const inSupport = !!u && (!dateKey || dateKey <= u);
+  return { yen: (inSupport && sp != null) ? sp : (p != null ? p : sp), alt: null };
+}
+function priceHtml(m, dateKey, big) {
+  const r = priceOf(m, dateKey);
+  if (!r) return '';
+  const main = big ? '<span class="yenBig">' + yen(r.yen) + '</span>' : '目安 ' + yen(r.yen);
+  return main + (r.alt != null ? '<br><span class="note">サポート期間中の方は ' + yen(r.alt) + '</span>' : '');
+}
 
 // サーバー（Apps Script）とのやりとり
 //   Googleがときどき予約データの代わりにエラー画面を返すので、そのときは少し待って1回だけやり直す（2026-11-16）
@@ -189,7 +219,9 @@ function menuHtml(m) {
       + (S.support.until ? '安心サポート期間中（' + mdLabel(S.support.until) + 'まで）'
         : '安心サポート期間中の方のみ（通常メニューの施術日から1ヶ月）') + '</span>';
   }
-  return `<span class="menu"><span>${m.label}${sub}</span><span class="note">${dur(m)}</span></span>`;
+  if (m.kari) sub += '<br><span class="note">仮予約です。院から LINE でご連絡します</span>';
+  const label = m.label + (m.kari ? '<span class="kari">仮予約</span>' : '');
+  return `<span class="menu"><span>${label}${sub}</span><span class="right"><span class="note">${dur(m)}</span><br><span class="yen">${priceHtml(m)}</span></span></span>`;
 }
 
 async function start() {
@@ -215,6 +247,7 @@ async function start() {
     $('menus').style.display = 'grid'; $('menus').style.gap = '8px';
     if (S.profile) { $('pno').value = S.profile.patientNo || ''; $('fname').value = S.profile.fullName || ''; $('tel').value = S.profile.phone || ''; }
     showSupportInfo();
+    if (S.menus.some(m => m.kari)) $('daiNote').textContent = '大先生の全身治療は仮予約です。日時を確認して、院から LINE でご連絡します。';
     show('loading', false); show('book');
   } catch (e) { fatal(e); }
 }
@@ -250,8 +283,8 @@ function pickMenu(v) {
   show('dateBox'); show('timeBox', false); show('infoBox', false);
   // 新規を選んだら「初めて」に自動チェック（外すことも可）
   if (v === 'shinki' && !S.profile) { $('first').checked = true; }
-  // サポート専用メニューは初めての方は対象外（患者番号が必要）
-  if (m.supportOnly) { $('first').checked = false; }
+  // サポート専用メニュー・大先生（仮予約）は初めての方は対象外（患者番号が必要）
+  if (m.supportOnly || m.kari) { $('first').checked = false; }
   firstChanged();
 }
 
@@ -268,7 +301,16 @@ async function pickDate(v) {
 function pickTime(v) {
   S.time = v;
   const m = curMenu(), dt = S.dates.find(x => x.key === S.date);
-  $('summary').innerHTML = `<b>${dt.label} ${v}</b> 来院<br>${m.label}（${dur(m)}）`;
+  const pr = priceOf(m, S.date);
+  $('summary').innerHTML = `<b>${dt.label} ${v}</b> 来院<br>${m.label}（${dur(m)}）`
+    + (m.kari ? '<span class="kari">仮予約</span>' : '')
+    + (pr ? '<div id="priceBox">今回の料金の目安　' + priceHtml(m, S.date, true)
+      + (m.kari  // 大先生は自費の全身治療なので、保険・サポートの注意書きは出さない
+        ? '<ul><li>料金は目安です。当日の施術内容で変わることがあります</li></ul></div>'
+        : '<ul><li>保険併用の場合の目安です。保険を使わない場合は＋¥1,000</li>'
+          + '<li>料金は目安です。当日の施術内容・サポート期間の判定で変わることがあります</li>'
+          + '<li>本日ご来院の分は、翌日からサポート期間に反映されます</li></ul></div>') : '');
+  $('submit').textContent = m.kari ? 'この内容で仮予約する' : 'この内容で予約する';
   $('bookErr').textContent = ''; show('infoBox');
   $('infoBox').scrollIntoView({ behavior:'smooth' });
 }
@@ -277,7 +319,7 @@ function firstChanged() {
   const f = $('first').checked;
   show('telWrap', f); show('noWrap', !f);
   $('nameNote').textContent = f ? 'お名前と電話番号を入力してください。'
-    : curMenu().supportOnly ? 'このメニューは患者番号の入力が必要です。患者番号は診察券に記載しています。'
+    : (curMenu().supportOnly || curMenu().kari) ? 'このメニューは患者番号の入力が必要です。患者番号は診察券に記載しています。'
     : '患者番号かお名前のどちらかを入力してください。';
 }
 // 「当院は初めてです」にチェックしたのに新規以外のメニューなら、新規になることを案内する（2026-11-16）
@@ -315,6 +357,7 @@ $('submit').onclick = async () => {
     const first = $('first').checked;
     // 初めての方は新規だけ
     if (first && S.menu !== 'shinki') { firstPop(); return; }
+    if (curMenu().kari && !$('pno').value.trim()) { $('bookErr').textContent = '患者番号を入力してください（診察券に記載しています）'; return; }
     // サポート専用メニューで患者番号が空なら、送信前に案内する（期間外ではなく「確認できない」）
     if (curMenu().supportOnly && !first && !$('pno').value.trim()) {
       supportPop('安心サポート期間中の方のみ。患者番号が未入力のため、サポート期間を確認できません');
@@ -325,8 +368,12 @@ $('submit').onclick = async () => {
       patientNo: first ? '' : $('pno').value, fullName:$('fname').value, phone:$('tel').value,
     });
     // 予約内容をトークに残す（通数を消費しない）
-    const talkErr = await postToTalk(`【ネット予約】\n${d.text}\nで予約しました。`);
+    const talkErr = await postToTalk(d.pending
+      ? `【仮予約】\n${d.text}\nで仮予約しました。院からのご連絡を待っています。`
+      : `【ネット予約】\n${d.text}\nで予約しました。`);
     $('doneText').textContent = d.text;
+    $('doneTitle').textContent = d.pending ? '仮予約を受け付けました' : 'ご予約を受け付けました';
+    show('doneKari', !!d.pending);
     $('talkErr').textContent = talkErr ? '※トークへの記録に失敗：' + talkErr : '';
     show('book', false); show('done');
   } catch (e) {
