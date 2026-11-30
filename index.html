@@ -238,10 +238,10 @@ async function start() {
     S.menus = d.menus.filter(m => !(m.supportOnly && S.support.knownNo && !S.support.until));
     // サポート期間中の人には、クイックケア（通常料金）は期限より後の日付だけ出す（後に予約できる日がなければメニューごと出さない）
     if (S.support.until && !S.dates.some(x => x.key > S.support.until)) S.menus = S.menus.filter(m => m.id !== SUPPORT_TWIN);
-    // サポート期間中の人には、サポート料金を通常料金より上に出す
+    // サポート期間中の人には、クイックケア（サポート料金）を一番上、新規を一番下に出す（2026-11-30 おじ希望）
     if (S.support.until) {
-      const q = S.menus.find(m => m.supportOnly), i = S.menus.findIndex(m => m.id === SUPPORT_TWIN);
-      if (q && i >= 0) { S.menus = S.menus.filter(m => m !== q); S.menus.splice(i, 0, q); }
+      const q = S.menus.filter(m => m.supportOnly), n = S.menus.filter(m => m.id === 'shinki');
+      S.menus = q.concat(S.menus.filter(m => !m.supportOnly && m.id !== 'shinki'), n);
     }
     buttons($('menus'), S.menus.map(m => ({ v:m.id, html:menuHtml(m) })), '', pickMenu);
     $('menus').style.display = 'grid'; $('menus').style.gap = '8px';
