@@ -58,6 +58,7 @@
 
   <!-- 予約する -->
   <section id="book" class="hidden">
+    <div id="pointInfo" class="hidden" style="padding:10px; border-radius:10px; margin-bottom:10px; text-align:center;"></div>
     <div id="supportInfo" class="hidden"></div>
     <h2>1. メニュー</h2>
     <div id="menus"></div>
@@ -247,6 +248,7 @@ async function start() {
     $('menus').style.display = 'grid'; $('menus').style.gap = '8px';
     if (S.profile) { $('pno').value = S.profile.patientNo || ''; $('fname').value = S.profile.fullName || ''; $('tel').value = S.profile.phone || ''; }
     showSupportInfo();
+    if (d.points != null) { $('pointInfo').innerHTML = 'あなたのポイント：<b>' + d.points + ' pt</b>'; show('pointInfo'); }
     if (S.menus.some(m => m.kari)) $('daiNote').textContent = '大先生の全身治療は仮予約です。日時を確認して、院から LINE でご連絡します。';
     show('loading', false); show('book');
   } catch (e) { fatal(e); }
