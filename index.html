@@ -58,7 +58,6 @@
 
   <!-- 予約する -->
   <section id="book" class="hidden">
-    <div id="pointInfo" class="hidden" style="padding:10px; border-radius:10px; margin-bottom:10px; text-align:center;"></div>
     <div id="supportInfo" class="hidden"></div>
     <h2>1. メニュー</h2>
     <div id="menus"></div>
@@ -240,15 +239,16 @@ async function start() {
     // サポート期間中の人には、クイックケア（通常料金）は期限より後の日付だけ出す（後に予約できる日がなければメニューごと出さない）
     if (S.support.until && !S.dates.some(x => x.key > S.support.until)) S.menus = S.menus.filter(m => m.id !== SUPPORT_TWIN);
     // サポート期間中の人には、クイックケア（サポート料金）を一番上、新規を一番下に出す（2026-11-30 おじ希望）
-    if (S.support.until) {
-      const q = S.menus.filter(m => m.supportOnly), n = S.menus.filter(m => m.id === 'shinki');
-      S.menus = q.concat(S.menus.filter(m => !m.supportOnly && m.id !== 'shinki'), n);
+    // 患者番号がわかっている人（サポート期間外も）は、新規を一番下に出す（2026-12-05 おじ希望）
+    if (S.support.until || S.support.knownNo) {
+      const q = S.support.until ? S.menus.filter(m => m.supportOnly) : [];
+      const n = S.menus.filter(m => m.id === 'shinki');
+      S.menus = q.concat(S.menus.filter(m => q.indexOf(m) < 0 && m.id !== 'shinki'), n);
     }
     buttons($('menus'), S.menus.map(m => ({ v:m.id, html:menuHtml(m) })), '', pickMenu);
     $('menus').style.display = 'grid'; $('menus').style.gap = '8px';
     if (S.profile) { $('pno').value = S.profile.patientNo || ''; $('fname').value = S.profile.fullName || ''; $('tel').value = S.profile.phone || ''; }
     showSupportInfo();
-    if (d.points != null) { $('pointInfo').innerHTML = 'あなたのポイント：<b>' + d.points + ' pt</b>'; show('pointInfo'); }
     if (S.menus.some(m => m.kari)) $('daiNote').textContent = '大先生の全身治療は仮予約です。日時を確認して、院から LINE でご連絡します。';
     show('loading', false); show('book');
   } catch (e) { fatal(e); }
