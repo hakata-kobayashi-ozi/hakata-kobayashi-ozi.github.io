@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ポイント｜はかた小林鍼灸・整骨院</title>
+<style>
+  :root { --bg:#f6f4ef; --card:#fff; --fg:#222; --line:#ddd; --accent:#2f7d5b; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font-family:"Hiragino Sans","Meiryo",sans-serif; }
+  header { background:var(--accent); color:#fff; padding:12px 16px; font-weight:bold; }
+  main { max-width:480px; margin:0 auto; padding:24px 16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:24px 16px; text-align:center; }
+  .big { font-size:44px; font-weight:bold; color:var(--accent); font-variant-numeric:tabular-nums; margin:8px 0; }
+  .note { color:#666; font-size:14px; line-height:1.6; }
+</style>
+</head>
+<body>
+<header>はかた小林鍼灸・整骨院　ポイント</header>
+<main>
+  <div class="card" id="box">読み込み中…</div>
+</main>
+<script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<script>
+const LIFF_ID = '2012333764-OveSDkaM';   // LINE予約と同じLIFF（このページは …/points.html）
+const API_URL = 'https://script.google.com/macros/s/AKfycbwYvQUWgY4UU5hTsE2JyB-kjlUiYRWDMWvNiZC4k-lcPjPqwoWGWSGitBvsIHb-D7CyPQ/exec';
+const box = document.getElementById('box');
+
+async function start() {
+  try {
+    await liff.init({ liffId: LIFF_ID });
+    if (!liff.isLoggedIn()) { liff.login(); return; }
+    const res = await fetch(API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ token: liff.getAccessToken() }),
+    });
+    const j = JSON.parse(await res.text());
+    if (!j.ok) throw new Error(j.error || 'エラーが発生しました');
+    if (j.point == null) {
+      box.innerHTML = '<p>まだポイントはありません</p><p class="note">ゲームに参加すると、ここにポイントが表示されます。</p>';
+    } else {
+      box.innerHTML = '<p>あなたのポイント</p><div class="big">' + Number(j.point) + ' pt</div>'
+        + '<p class="note">反映まで少し時間がかかることがあります。</p>';
+    }
+  } catch (e) {
+    box.innerHTML = '<p>表示できませんでした</p><p class="note">' + String(e.message || e).replace(/[<>&]/g, '') + '<br>少し待ってから開き直してください。</p>';
+  }
+}
+start();
+</script>
+</body>
+</html>
