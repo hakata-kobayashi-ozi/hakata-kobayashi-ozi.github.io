@@ -41,6 +41,12 @@
   #supportInfo.on { background:#e9f9ef; border:1px solid var(--main); }
   #supportInfo.off { background:#fff; border:1px solid var(--line); }
   #supportInfo b { font-size:16px; }
+  /* 入っているご予約（サポート期間のお知らせの上。2026-12-16 おじ希望） */
+  #myInfo { border-radius:10px; padding:12px 14px; margin-bottom:10px; font-size:14px; line-height:1.6; background:#eef5ff; border:1px solid #6b9bd8; }
+  #myInfo ul { margin:4px 0 6px; padding-left:1.2em; }
+  #myInfo li { margin:2px 0; }
+  #myInfo li b { font-size:15px; }
+  #myInfo a { color:#2a63b0; }
   /* 料金の目安（2026-11-28） */
   .yen { font-size:13px; color:var(--text); white-space:nowrap; }
   .menu .right { text-align:right; line-height:1.4; }
@@ -58,6 +64,7 @@
 
   <!-- 予約する -->
   <section id="book" class="hidden">
+    <div id="myInfo" class="hidden"></div>
     <div id="supportInfo" class="hidden"></div>
     <h2>1. メニュー</h2>
     <div id="menus"></div>
@@ -249,6 +256,7 @@ async function start() {
     $('menus').style.display = 'grid'; $('menus').style.gap = '8px';
     if (S.profile) { $('pno').value = S.profile.patientNo || ''; $('fname').value = S.profile.fullName || ''; $('tel').value = S.profile.phone || ''; }
     showSupportInfo();
+    showMyInfo();   // 予約画面はすぐ出して、入っているご予約はあとから上に出す
     if (S.menus.some(m => m.kari)) $('daiNote').textContent = '大先生の全身治療は仮予約です。日時を確認して、院から LINE でご連絡します。';
     show('loading', false); show('book');
   } catch (e) { fatal(e); }
@@ -269,6 +277,28 @@ function showSupportInfo() {
     box.innerHTML = '安心サポート期間は終了しています'
       + '<br><span class="note">通常メニューを受けた日から1ヶ月間、またサポート料金でご予約いただけます。（ご来院の分は翌日から反映されます）</span>';
   }
+}
+
+// 入っているご予約を、いちばん上（サポート期間のお知らせの上）に出す（2026-12-16 おじ希望）
+//   「予約の確認・キャンセル」と同じ一覧（院でお取りした予約も含む）。予約がない・読めないときは何も出さない
+let myInfoSeq = 0;
+async function showMyInfo() {
+  const my = ++myInfoSeq;
+  const box = $('myInfo');
+  try {
+    const d = await api('mine');
+    if (my !== myInfoSeq) return;
+    if (!d.bookings || !d.bookings.length) { show('myInfo', false); return; }
+    const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+    box.innerHTML = 'ご予約が入っています'
+      + '<ul>' + d.bookings.map(b => {
+          const m = String(b.text).match(/^(.*?)(（院でお取りしたご予約.*）)$/);
+          return '<li><b>' + esc(m ? m[1] : b.text) + '</b>' + (m ? '<br><span class="note">' + esc(m[2]) + '</span>' : '') + '</li>';
+        }).join('') + '</ul>'
+      + '<span class="note">変更・キャンセルは <a href="#" id="myInfoLink">予約の確認・キャンセル</a> から</span>';
+    $('myInfoLink').onclick = ev => { ev.preventDefault(); loadMine(); };
+    show('myInfo');
+  } catch (e) { if (my === myInfoSeq) show('myInfo', false); }
 }
 
 function fatal(e) { show('loading', false); $('fatal').textContent = e.message; show('fatal'); }
@@ -520,7 +550,7 @@ function askPop(title, big, note, okLabel) {
   });
 }
 $('toMine').onclick = loadMine;
-$('toBook').onclick = () => { show('mine', false); show('book'); };
+$('toBook').onclick = () => { show('mine', false); show('book'); showMyInfo(); };
 
 start();
 </script>
