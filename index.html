@@ -46,6 +46,9 @@
   #myInfo ul { margin:4px 0 6px; padding-left:1.2em; }
   #myInfo li { margin:2px 0; }
   #myInfo li b { font-size:15px; }
+  #myInfo .myRow { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  #myInfo .myCancel { flex:none; padding:6px 12px; border:1px solid #d33; color:#d33; background:#fff; border-radius:8px; font-size:14px; }
+  #myInfo li { margin:6px 0; }
   #myInfo a { color:#2a63b0; }
   /* 料金の目安（2026-11-28） */
   .yen { font-size:13px; color:var(--text); white-space:nowrap; }
@@ -102,7 +105,6 @@
       <p id="bookErr" class="err"></p>
     </div>
 
-    <button class="sub" id="toMine">予約の確認・キャンセル</button>
   </section>
 
   <!-- 完了 -->
@@ -112,18 +114,11 @@
       <p id="doneText"></p>
       <p id="doneKari" class="hidden" style="font-weight:bold; color:#b26a00;">院から LINE でご連絡します（まだ確定ではありません）</p>
       <p id="talkErr" class="err"></p>
-      <p class="note">キャンセルは開始30分前までこの画面から、それ以降はLINEのトークでご連絡ください。</p>
+      <p class="note">キャンセルは開始30分前まで、予約画面のいちばん上の「取消」から。それ以降はLINEのトークでご連絡ください。</p>
     </div>
     <button class="main" id="close">閉じる</button>
   </section>
 
-  <!-- 自分の予約 -->
-  <section id="mine" class="hidden">
-    <h2>ご予約の確認</h2>
-    <div id="myList"></div>
-    <p class="note">開始30分前を過ぎた予約の取消はLINEのトークでご連絡ください。</p>
-    <button class="sub" id="toBook">予約画面に戻る</button>
-  </section>
 </main>
 
 <!-- クイックケアを受けられなかったときの案内 -->
@@ -200,8 +195,8 @@ async function api(action, data={}) {
     if (!j.ok) throw new Error(j.error || 'エラーが発生しました');
     return j;
   }
-  if (action === 'book') last = new Error(last.message + '　※予約が入ったかどうか、下の「予約の確認・キャンセル」でご確認ください');
-  if (action === 'cancel') last = new Error(last.message + '　※取り消せたかどうか、予約の確認画面でご確認ください');
+  if (action === 'book') last = new Error(last.message + '　※予約が入ったかどうか、画面を開き直して、いちばん上のご予約の一覧でご確認ください');
+  if (action === 'cancel') last = new Error(last.message + '　※取り消せたかどうか、画面を開き直してご確認ください');
   throw last;
 }
 
@@ -280,7 +275,9 @@ function showSupportInfo() {
 }
 
 // 入っているご予約を、いちばん上（サポート期間のお知らせの上）に出す（2026-12-16 おじ希望）
-//   「予約の確認・キャンセル」と同じ一覧（院でお取りした予約も含む）。予約がない・読めないときは何も出さない
+//   院でお取りした予約も含む。予約がない・読めないときは何も出さない
+//   取消ボタンもここに付ける（2026-12-16 おじ希望。「予約の確認・キャンセル」ページはなくした）
+//   院でお取りした予約・開始30分前を過ぎた予約は取消ボタンなし（LINEのトークで）
 let myInfoSeq = 0;
 async function showMyInfo() {
   const my = ++myInfoSeq;
@@ -290,13 +287,32 @@ async function showMyInfo() {
     if (my !== myInfoSeq) return;
     if (!d.bookings || !d.bookings.length) { show('myInfo', false); return; }
     const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
-    box.innerHTML = 'ご予約が入っています'
-      + '<ul>' + d.bookings.map(b => {
-          const m = String(b.text).match(/^(.*?)(（院でお取りしたご予約.*）)$/);
-          return '<li><b>' + esc(m ? m[1] : b.text) + '</b>' + (m ? '<br><span class="note">' + esc(m[2]) + '</span>' : '') + '</li>';
-        }).join('') + '</ul>'
-      + '<span class="note">変更・キャンセルは <a href="#" id="myInfoLink">予約の確認・キャンセル</a> から</span>';
-    $('myInfoLink').onclick = ev => { ev.preventDefault(); loadMine(); };
+    box.innerHTML = 'ご予約が入っています';
+    const ul = document.createElement('ul');
+    d.bookings.forEach(b => {
+      const m = String(b.text).match(/^(.*?)(（院でお取りしたご予約.*）)$/);
+      const li = document.createElement('li');
+      li.innerHTML = '<div class="myRow"><b>' + esc(m ? m[1] : b.text) + '</b></div>' + (m ? '<span class="note">' + esc(m[2]) + '</span>' : '');
+      if (b.cancellable) {
+        const x = document.createElement('button'); x.className = 'myCancel'; x.textContent = '取消';
+        x.onclick = async () => {
+          if (!(await askPop('この予約を取り消しますか？', b.text, '', '取り消す'))) return;
+          x.disabled = true;
+          try {
+            const r = await api('cancel', { id:b.id });
+            const err = await postToTalk(`【キャンセル】\n${r.text}\nを取り消しました。`);
+            askPop('取り消しました', r.text, err ? '（トークへの記録に失敗：' + err + '）' : '');
+            showMyInfo();
+          } catch (e) { askPop('取り消せませんでした', '', e.message); x.disabled = false; }
+        };
+        li.querySelector('.myRow').appendChild(x);
+      } else if (!m) {
+        li.innerHTML += '<span class="note">（開始30分前を過ぎたので、取消はLINEのトークで）</span>';
+      }
+      ul.appendChild(li);
+    });
+    box.appendChild(ul);
+    box.insertAdjacentHTML('beforeend', '<span class="note">取消は開始30分前まで。それ以降・変更はLINEのトークでご連絡ください。</span>');
     show('myInfo');
   } catch (e) { if (my === myInfoSeq) show('myInfo', false); }
 }
@@ -491,34 +507,6 @@ async function postToTalk(text) {
 
 $('close').onclick = () => liff.isInClient() ? liff.closeWindow() : location.reload();
 
-async function loadMine() {
-  show('book', false); show('done', false); show('mine');
-  $('myList').innerHTML = '<div class="card note">読み込み中…</div>';
-  try {
-    const d = await api('mine');
-    if (!d.bookings.length) { $('myList').innerHTML = '<div class="card note">現在のご予約はありません。</div>'; return; }
-    $('myList').innerHTML = '';
-    d.bookings.forEach(b => {
-      const c = document.createElement('div'); c.className = 'card booking';
-      c.innerHTML = `<span>${b.text}</span>`;
-      if (b.cancellable) {
-        const x = document.createElement('button'); x.textContent = '取消';
-        x.onclick = async () => {
-          if (!(await askPop('この予約を取り消しますか？', b.text, '', '取り消す'))) return;
-          x.disabled = true;
-          try {
-            const r = await api('cancel', { id:b.id });
-            const err = await postToTalk(`【キャンセル】\n${r.text}\nを取り消しました。`);
-            if (err) askPop('取り消しました', r.text, '（トークへの記録に失敗：' + err + '）');
-            loadMine();
-          } catch (e) { askPop('取り消せませんでした', '', e.message); x.disabled = false; }
-        };
-        c.appendChild(x);
-      }
-      $('myList').appendChild(c);
-    });
-  } catch (e) { $('myList').innerHTML = `<div class="card err">${e.message}</div>`; }
-}
 // 確認・お知らせのポップアップ（confirm/alert だとページのアドレスが出るので使わない。2026-11-16）
 //   big：太字で大きく出す内容（予約の日時など）、okLabel を渡すと「はい」ボタン付き → true/false を返す
 function askPop(title, big, note, okLabel) {
@@ -549,8 +537,6 @@ function askPop(title, big, note, okLabel) {
     show('pop');
   });
 }
-$('toMine').onclick = loadMine;
-$('toBook').onclick = () => { show('mine', false); show('book'); showMyInfo(); };
 
 start();
 </script>
