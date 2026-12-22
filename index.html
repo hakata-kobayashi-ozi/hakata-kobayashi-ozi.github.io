@@ -275,7 +275,9 @@ function showSupportInfo() {
 }
 
 // 入っているご予約を、いちばん上（サポート期間のお知らせの上）に出す（2026-12-16 おじ希望）
-//   院でお取りした予約も含む。予約がない・読めないときは何も出さない
+//   院でお取りした予約も含む。予約がないときは何も出さない
+//   読めなかったときは黙らずに「読み込めませんでした」と「もう一度読み込む」を出す（2026-12-22 おじ希望）
+//   予約した直後の画面（完了）にも、この一覧を出す（2026-12-22 おじ希望：予約できたか不安になった方がいた）
 //   取消ボタンもここに付ける（2026-12-16 おじ希望。「予約の確認・キャンセル」ページはなくした）
 //   院でお取りした予約・開始30分前を過ぎた予約は取消ボタンなし（LINEのトークで）
 let myInfoSeq = 0;
@@ -314,7 +316,16 @@ async function showMyInfo() {
     box.appendChild(ul);
     box.insertAdjacentHTML('beforeend', '<span class="note">取消は開始30分前まで。それ以降・変更はLINEのトークでご連絡ください。</span>');
     show('myInfo');
-  } catch (e) { if (my === myInfoSeq) show('myInfo', false); }
+  } catch (e) {
+    if (my !== myInfoSeq) return;
+    box.innerHTML = '<span class="err">ご予約の一覧を読み込めませんでした。</span>'
+      + '<br><span class="note">（' + String(e.message || e).replace(/[&<>"]/g, '') + '）</span>';
+    const again = document.createElement('button'); again.className = 'myCancel'; again.style.marginTop = '6px';
+    again.textContent = 'もう一度読み込む';
+    again.onclick = () => { box.innerHTML = '読み込み中…'; showMyInfo(); };
+    box.appendChild(document.createElement('br')); box.appendChild(again);
+    show('myInfo');
+  }
 }
 
 function fatal(e) { show('loading', false); $('fatal').textContent = e.message; show('fatal'); }
@@ -424,6 +435,10 @@ $('submit').onclick = async () => {
     show('doneKari', !!d.pending);
     $('talkErr').textContent = talkErr ? '※トークへの記録に失敗：' + talkErr : '';
     show('book', false); show('done');
+    // 完了画面にも、入っているご予約の一覧を出す（「受け付けました」の下。今の予約が入ったことを一覧で確かめられるように）
+    $('done').insertBefore($('myInfo'), $('close'));
+    $('myInfo').innerHTML = 'ご予約の一覧を読み込み中…'; show('myInfo');
+    showMyInfo();
   } catch (e) {
     if (/安心サポート期間中の方のみ/.test(e.message)) { supportPop(e.message); return; }
     $('bookErr').textContent = e.message;
