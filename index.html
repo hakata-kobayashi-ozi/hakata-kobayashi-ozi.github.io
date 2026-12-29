@@ -147,6 +147,16 @@ const yen = n => '¥' + Number(n).toLocaleString('ja-JP');
 // 料金の目安（金額はサーバーの MENUS から。画面に直書きしない。2026-11-28 指示書_料金表示）
 //   日報に番号がある人：選んだ日がサポート期限内ならサポート価格、過ぎていれば通常料金
 //   番号がわからない人：通常料金＋「サポート期間中の方は ¥◯◯」
+// その日がサポート期間に入るか：日報の期限まで、または先に入っている通常のご予約の翌日から1ヶ月（chains。2026-12-29 おじ希望）
+function inSup(key) {
+  const s = S.support;
+  return (!!s.until && key <= s.until) || (s.chains || []).some(c => key > c.date && key <= c.until);
+}
+// サポート料金で予約できる日が1日でもあるか
+const hasSup = () => !!S.support.until || S.dates.some(x => inSup(x.key));
+// 期限のあとも、先に入っている通常のご予約で取れる期間（予約できる日があるものだけ）
+const moreSup = () => (S.support.chains || []).filter(c => S.dates.some(x => x.key > c.date && x.key <= c.until && !(S.support.until && x.key <= S.support.until)));
+const dayLabel = key => { const d = S.dates.find(x => x.key === key); return d ? d.label : mdLabel(key); };
 function priceOf(m, dateKey) {
   const p = m.price, sp = m.supportPrice;
   if (p == null && sp == null) return null;
@@ -155,7 +165,7 @@ function priceOf(m, dateKey) {
     return { yen: yenNow, alt: (p != null && sp != null && sp !== p) ? sp : null };
   }
   const u = S.support.until;
-  const inSupport = !!u && (!dateKey || dateKey <= u);
+  const inSupport = dateKey ? inSup(dateKey) : !!u;
   return { yen: (inSupport && sp != null) ? sp : (p != null ? p : sp), alt: null };
 }
 function priceHtml(m, dateKey, big) {
@@ -214,7 +224,13 @@ function buttons(el, items, cls, onClick) {
 const SUPPORT_TWIN = 'hokenLong'; // サポート料金と同じクイックケアの通常料金
 function menuHtml(m) {
   let sub = '';
-  if (m.id === SUPPORT_TWIN && S.support.until) {
+  const more = moreSup();
+  if (m.id === SUPPORT_TWIN && more.length) {
+    sub = '<br><span class="note">サポート期間に入らない日のご予約はこちら</span>';
+  } else if (m.supportOnly && more.length) {
+    sub = '<br><span class="note">' + (S.support.until ? '安心サポート期間中（' + mdLabel(S.support.until) + 'まで）と、' : '')
+      + dayLabel(more[0].date) + 'のご予約の翌日から</span>';
+  } else if (m.id === SUPPORT_TWIN && S.support.until) {
     sub = '<br><span class="note">' + mdLabel(S.support.until) + 'より後のご予約はこちら</span>';
   } else if (m.supportOnly) {
     sub = '<br><span class="note">'
@@ -226,6 +242,25 @@ function menuHtml(m) {
   return `<span class="menu"><span>${label}${sub}</span><span class="right"><span class="note">${dur(m)}</span><br><span class="yen">${priceHtml(m)}</span></span></span>`;
 }
 
+// メニューとサポート期間のお知らせを作る
+function applyInit(d) {
+  S.profile = d.profile; S.dates = d.dates; S.support = d.support || {};
+  // サポート期間外とわかっている人には、サポート専用メニューを出さない
+  S.menus = d.menus.filter(m => !(m.supportOnly && S.support.knownNo && !hasSup()));
+  // サポート期間中の人には、クイックケア（通常料金）は期限より後の日付だけ出す（後に予約できる日がなければメニューごと出さない）
+  if (hasSup() && !S.dates.some(x => !inSup(x.key))) S.menus = S.menus.filter(m => m.id !== SUPPORT_TWIN);
+  // サポート期間中の人には、クイックケア（サポート料金）を一番上、新規を一番下に出す（2026-11-30 おじ希望）
+  // 患者番号がわかっている人（サポート期間外も）は、新規を一番下に出す（2026-12-05 おじ希望）
+  if (hasSup() || S.support.knownNo) {
+    const q = hasSup() ? S.menus.filter(m => m.supportOnly) : [];
+    const n = S.menus.filter(m => m.id === 'shinki');
+    S.menus = q.concat(S.menus.filter(m => q.indexOf(m) < 0 && m.id !== 'shinki'), n);
+  }
+  buttons($('menus'), S.menus.map(m => ({ v:m.id, html:menuHtml(m) })), '', pickMenu);
+  $('menus').style.display = 'grid'; $('menus').style.gap = '8px';
+  showSupportInfo();
+}
+
 async function start() {
   try {
     try {
@@ -234,23 +269,8 @@ async function start() {
       throw new Error('LINEの読み込みに失敗しました。画面を閉じて、LINEから開き直してください（' + (e.code ? e.code + ' ' : '') + (e.message || e) + '）');
     }
     if (!liff.isLoggedIn()) { liff.login(); return; }
-    const d = await api('init');
-    S.profile = d.profile; S.dates = d.dates; S.support = d.support || {};
-    // サポート期間外とわかっている人には、サポート専用メニューを出さない
-    S.menus = d.menus.filter(m => !(m.supportOnly && S.support.knownNo && !S.support.until));
-    // サポート期間中の人には、クイックケア（通常料金）は期限より後の日付だけ出す（後に予約できる日がなければメニューごと出さない）
-    if (S.support.until && !S.dates.some(x => x.key > S.support.until)) S.menus = S.menus.filter(m => m.id !== SUPPORT_TWIN);
-    // サポート期間中の人には、クイックケア（サポート料金）を一番上、新規を一番下に出す（2026-11-30 おじ希望）
-    // 患者番号がわかっている人（サポート期間外も）は、新規を一番下に出す（2026-12-05 おじ希望）
-    if (S.support.until || S.support.knownNo) {
-      const q = S.support.until ? S.menus.filter(m => m.supportOnly) : [];
-      const n = S.menus.filter(m => m.id === 'shinki');
-      S.menus = q.concat(S.menus.filter(m => q.indexOf(m) < 0 && m.id !== 'shinki'), n);
-    }
-    buttons($('menus'), S.menus.map(m => ({ v:m.id, html:menuHtml(m) })), '', pickMenu);
-    $('menus').style.display = 'grid'; $('menus').style.gap = '8px';
+    applyInit(await api('init'));
     if (S.profile) { $('pno').value = S.profile.patientNo || ''; $('fname').value = S.profile.fullName || ''; $('tel').value = S.profile.phone || ''; }
-    showSupportInfo();
     showMyInfo();   // 予約画面はすぐ出して、入っているご予約はあとから上に出す
     if (S.menus.some(m => m.kari)) $('daiNote').textContent = '大先生の全身治療は仮予約です。日時を確認して、院から LINE でご連絡します。';
     show('loading', false); show('book');
@@ -266,11 +286,22 @@ function showSupportInfo() {
     box.className = 'on';
     box.innerHTML = '安心サポート期間中です<br><b>' + (d ? d.label : mdLabel(S.support.until)) + 'まで</b>'
       + '<br><span class="note">この日までは、クイックケア（サポート料金）などサポート料金でご予約いただけます。'
-      + 'クイックケア（通常料金）は、この日より後のご予約用です。</span>';
+      + (moreSup().length ? '' : 'クイックケア（通常料金）は、この日より後のご予約用です。') + '</span>';
+  } else if (moreSup().length) {
+    box.className = 'on';
+    box.innerHTML = '';
   } else {
     box.className = 'off';
     box.innerHTML = '安心サポート期間は終了しています'
       + '<br><span class="note">通常メニューを受けた日から1ヶ月間、またサポート料金でご予約いただけます。（ご来院の分は翌日から反映されます）</span>';
+  }
+  // 先に通常のご予約が入っていれば、その翌日からもサポート料金で取れる（2026-12-29）
+  const more = moreSup();
+  if (more.length) {
+    const c = more[more.length - 1];
+    box.innerHTML += (box.innerHTML ? '<br>' : '') + '<b>' + dayLabel(more[0].date) + 'のご予約の翌日から ' + dayLabel(c.until) + 'まで</b>'
+      + (S.support.until ? 'も' : '') + '、サポート料金でご予約いただけます'
+      + '<br><span class="note">' + more.map(x => dayLabel(x.date)).join('・') + 'の通常メニューにご来院いただくことが前提です。取り消された場合は、そのあとのサポート料金のご予約は通常料金に変わります。</span>';
   }
 }
 
@@ -280,6 +311,13 @@ function showSupportInfo() {
 //   予約した直後の画面（完了）にも、この一覧を出す（2026-12-22 おじ希望：予約できたか不安になった方がいた）
 //   取消ボタンもここに付ける（2026-12-16 おじ希望。「予約の確認・キャンセル」ページはなくした）
 //   院でお取りした予約・開始30分前を過ぎた予約は取消ボタンなし（LINEのトークで）
+// 料金が変わるご予約の説明（ahead：これから取り消すとき）
+const changedText = (list, ahead) => (ahead ? '取り消すと、下のご予約は安心サポート期間から外れるため、料金が変わります。\n' : '下のご予約の料金が変わりました。\n') + list.map(x => '・' + x).join('\n') + '\n';
+// 取り消したあと、サポート期間とメニューを出し直す
+async function refreshSupport() {
+  if ($('book').classList.contains('hidden')) return;
+  try { applyInit(await api('init')); show('dateBox', false); show('timeBox', false); show('infoBox', false); S.menu = S.date = S.time = null; } catch (e) { /* 読めないときは今のまま。予約のときにサーバーがもう一度確かめる */ }
+}
 let myInfoSeq = 0;
 async function showMyInfo() {
   const my = ++myInfoSeq;
@@ -298,13 +336,14 @@ async function showMyInfo() {
       if (b.cancellable) {
         const x = document.createElement('button'); x.className = 'myCancel'; x.textContent = '取消';
         x.onclick = async () => {
-          if (!(await askPop('この予約を取り消しますか？', b.text, '', '取り消す'))) return;
+          const hit = b.affects || [];   // 取り消すと料金が変わるご予約（2026-12-29）
+          if (!(await askPop('この予約を取り消しますか？', b.text, hit.length ? changedText(hit, true) : '', '取り消す'))) return;
           x.disabled = true;
           try {
             const r = await api('cancel', { id:b.id });
-            const err = await postToTalk(`【キャンセル】\n${r.text}\nを取り消しました。`);
-            askPop('取り消しました', r.text, err ? '（トークへの記録に失敗：' + err + '）' : '');
-            showMyInfo();
+            const err = await postToTalk(`【キャンセル】\n${r.text}\nを取り消しました。` + (r.changed && r.changed.length ? '\n\n' + changedText(r.changed) : ''));
+            askPop('取り消しました', r.text, (r.changed && r.changed.length ? changedText(r.changed) : '') + (err ? '（トークへの記録に失敗：' + err + '）' : ''));
+            refreshSupport(); showMyInfo();
           } catch (e) { askPop('取り消せませんでした', '', e.message); x.disabled = false; }
         };
         li.querySelector('.myRow').appendChild(x);
@@ -334,9 +373,8 @@ function pickMenu(v) {
   S.menu = v; S.date = null; S.time = null;
   const m = curMenu();
   // サポート専用メニューは期限までの日付だけ、サポート期間中の人の通常料金は期限より後の日付だけ出す
-  const u = S.support.until;
-  const dates = (m.supportOnly && u) ? S.dates.filter(x => x.key <= u)
-    : (m.id === SUPPORT_TWIN && u) ? S.dates.filter(x => x.key > u)
+  const dates = (m.supportOnly && hasSup()) ? S.dates.filter(x => inSup(x.key))
+    : (m.id === SUPPORT_TWIN && hasSup()) ? S.dates.filter(x => !inSup(x.key))
     : S.dates;
   buttons($('dates'), dates.map(x => ({ v:x.key, html:x.label })), '', pickDate);
   show('dateBox'); show('timeBox', false); show('infoBox', false);
@@ -430,7 +468,8 @@ $('submit').onclick = async () => {
     const talkErr = await postToTalk(d.pending
       ? `【仮予約】\n${d.text}\nで仮予約しました。院からのご連絡を待っています。`
       : `【ネット予約】\n${d.text}\nで予約しました。`);
-    $('doneText').textContent = d.text;
+    const chg = d.changed && d.changed.length ? '\n\n' + changedText(d.changed) : '';   // サポート料金に戻ったご予約（2026-12-29）
+    $('doneText').style.whiteSpace = 'pre-line'; $('doneText').textContent = d.text + chg;
     $('doneTitle').textContent = d.pending ? '仮予約を受け付けました' : 'ご予約を受け付けました';
     show('doneKari', !!d.pending);
     $('talkErr').textContent = talkErr ? '※トークへの記録に失敗：' + talkErr : '';
@@ -533,7 +572,7 @@ function askPop(title, big, note, okLabel) {
       b.style.cssText = 'display:block; font-size:20px; line-height:1.5; margin:4px 0 8px;';
       b.textContent = big; p.appendChild(b);
     }
-    if (note) p.appendChild(document.createTextNode(note));
+    if (note) { p.style.whiteSpace = 'pre-line'; p.appendChild(document.createTextNode(note)); } else p.style.whiteSpace = '';
     $('popMenus').innerHTML = '';
     const done = v => {
       show('pop', false);
